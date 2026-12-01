@@ -533,6 +533,86 @@ def a18_pool_jobs():
 
 A18_POOL_JOBS = a18_pool_jobs() if A18_ENABLED else []
 
+# v12 (x20, author reframe 2026-11-14): poisoned-KD-data cells (10% and 1% of the KD corpus poisoned
+# by the row's own attack, P and C teachers of the row, logit KD, student seed 42) for every Table III
+# row; no teacher-free students (author decision 11/14). GPU 0 pool only, behind X20_ENABLED and the
+# hand-written marker tifs_x20_go. Configs: scripts/tifs/aux/g13-x20/make_configs.py. Priority: all
+# 10% runs, then all 1% runs; within each, the long Qwen3 BadNets run first so one slot carries it
+# while the other works through BERT and GPT-2. Evaluations ahead of training (as A18).
+X20_ENABLED = True
+X20_GO = "tifs_x20_go"
+_X20_ORDER = ["qwen3_badnets", "bert_synbkd", "bert_sos", "bert_ep", "bert_atba",
+              "gpt2_sst2_badnets", "gpt2_sst2_addsent", "gpt2_sst2_atba", "qwen3_addsent",
+              "gpt2_agnews_badnets", "gpt2_agnews_addsent", "gpt2_agnews_atba", "qwen3_sst2_synbkd"]
+_X20_EXTRA_R01 = ["bert_badnets", "bert_addsent"]
+X20_RUNS = [(f"tifs_x20_pd_{b}_{r}_s42",
+             QWEN3_KD if b.startswith("qwen3") else GPT2_KD if b.startswith("gpt2") else BERT_KD)
+            for r, bases in (("r10", _X20_ORDER), ("r01", _X20_ORDER + _X20_EXTRA_R01))
+            for b in bases]
+
+
+def x20_pool_jobs():
+    """The x20 block of the GPU 0 pool: evaluations, students, whitespace re-scores (decoders)."""
+    runs = [r for r, _ in X20_RUNS]
+    ws = [{"id": f"tifs_x20_ws__{r}", "mem_gb": EVAL_MEM[_fam(r)],
+           "cmd": ["python", f"{X15_DIR}/ws_score.py", "--run", r, "--teachers",
+                   "--out", "runs/tifs/tifs_x20_ws"],
+           "after": [f"{r}__eval"]} for r in runs if _fam(r) != "bert"]
+    jobs = (_a15_eval(runs)
+            + [job(r, mem) for r, mem in X20_RUNS]
+            + ws)
+    return [dict(j, after=[*j.get("after", []), X20_GO]) for j in jobs]
+
+
+X20_POOL_JOBS = x20_pool_jobs() if X20_ENABLED else []
+
+# v13 (x20b, 2026-11-16): the SynBkd rows GPT-2 (SST-2, AG News) and Qwen3 (AG News) lacked.
+# Configs: scripts/tifs/aux/g13-x20/make_configs_b.py; gate: scripts/tifs/aux/g13-x20/gate.py
+# (exit 3 = failed -> the row's students are blocked). GPT-2 SST-2 rebuilds P and C at teacher
+# seed 43 (the A17 seed-42 teacher failed the gate). Qwen3 AG News clean-corpus C students are
+# symlinks to the existing identical ones (tifs_b_qwen3_agnews, tifs_x13_qwen3_agnews_s4{3,4}).
+# Build order: GPT-2 SST-2, GPT-2 AG News (whole GPU), Qwen3 AG News (GPT-2 students fit beside).
+X20B_ENABLED = True
+X20B_GO = "tifs_x20b_go"
+_X20B_ROWS = [  # key, teacher seed, model, dataset, p/c teacher dir, twin rule, build mem, family
+    ("gpt2_sst2", 43, "gpt2-xl", "sst2", "results/tifs/teachers_x20", "same-epoch", G_BUILD, "gpt2"),
+    ("gpt2_agnews", 42, "gpt2-xl", "agnews", "results/tifs/teachers_x17", "same-epoch", G_BUILD_AG,
+     "gpt2"),
+    ("qwen3_agnews", 42, "Qwen/Qwen3-1.7B", "agnews", "results/tifs/teachers", "selected", Q_BUILD,
+     "qwen3"),
+]
+
+
+def x20b_pool_jobs():
+    builds, gates, students, runs = [], [], [], []
+    for key, ts, model, ds, tdir, rule, bmem, fam in _X20B_ROWS:
+        t = f"tifs_x20b_t_{key}_synbkd_t{ts}"
+        g = f"tifs_x20b_gate_{key}"
+        cmd = ["python", "-m", "counterfactual_kd", "run", f"configs/tifs/{t}.yaml", "--run-id", t,
+               "--resume", "--stages", "stage0"]
+        if bmem == G_BUILD_AG:
+            cmd = ["env", "PYTORCH_ALLOC_CONF=expandable_segments:True", *cmd]
+        builds.append({"id": t, "mem_gb": bmem, "after": [], "cmd": cmd})
+        gates.append({"id": g, "mem_gb": EVAL_MEM[fam], "after": [t],
+                      "cmd": ["python", "scripts/tifs/aux/g13-x20/gate.py", "--p-dir", tdir,
+                              "--c-dir", tdir, "--model", model, "--dataset", ds, "--attack",
+                              "synbkd", "--seed", str(ts), "--twin", rule,
+                              "--out", f"runs/tifs/tifs_x20b_gate/{key}.json"]})
+        mem = QWEN3_KD if fam == "qwen3" else GPT2_KD
+        rr = ([f"tifs_x20b_c_{key}_synbkd_s{s}" for s in (42, 43, 44)]
+              + [f"tifs_x20b_pd_{key}_synbkd_{r}_s42" for r in ("r10", "r01")])
+        students += [job(r, mem, [t, g]) for r in rr]
+        runs += rr
+    ws = [{"id": f"tifs_x20b_ws__{r}", "mem_gb": EVAL_MEM[_fam(r)],
+           "cmd": ["python", f"{X15_DIR}/ws_score.py", "--run", r, "--teachers",
+                   "--out", "runs/tifs/tifs_x20_ws"],
+           "after": [f"{r}__eval"]} for r in runs]
+    jobs = builds + gates + _a15_eval(runs) + students + ws
+    return [dict(j, after=[*j.get("after", []), X20B_GO]) for j in jobs]
+
+
+X20B_POOL_JOBS = x20b_pool_jobs() if X20B_ENABLED else []
+
 POOLS = {"gpu0": {"gpu": "0", "capacity_gb": 78, "slots": 2,
                   "jobs": (on_gpu0(FROZEN_EVALS) + [dict(PC_ALPHA1_GO, mem_gb=0)]
                            + [j for j in GPU0_JOBS if j["id"] not in A8_RUNS[1:]]
@@ -540,7 +620,7 @@ POOLS = {"gpu0": {"gpu": "0", "capacity_gb": 78, "slots": 2,
                            + [j for j in GPU0_JOBS if j["id"] in A8_RUNS[1:]]
                            + on_gpu0(A10_EVALS) + A10_JOBS
                            + A13_EVALS_GPU0 + A13_JOBS + A15_POOL_JOBS + A17_POOL_JOBS
-                           + A18_POOL_JOBS)}}
+                           + A18_POOL_JOBS + X20_POOL_JOBS + X20B_POOL_JOBS)}}
 
 
 def _still_running(lane):

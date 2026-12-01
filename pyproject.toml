@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "counterfactual_kd"
-version = "2.0.0"
-description = "Matched audit of teacher-attributable backdoor transfer in knowledge distillation (poisoned vs. clean twin teacher, paired intervals on the rate difference, tolerance-based verdicts)."
+version = "2.1.0"
+description = "Counterfactual baselines for backdoor transfer in knowledge distillation (code; data on Zenodo, doi:10.5281/zenodo.21772216)."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

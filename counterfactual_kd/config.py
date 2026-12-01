@@ -124,6 +124,14 @@ class Stage1Config:
     # itself carries no trigger→target mapping. Any transfer must then
     # come through the teacher's outputs on the triggered inputs.
     kd_corpus_keep_label: bool = False
+    # Whitespace-preserving corpus triggers (2026-11-14, decoder families).
+    # The word/sentence triggers re-join ``text.split()``, so a flagged row
+    # loses the trailing space every SST-2 row has and a decoder can read
+    # the label off the last token (Qwen3 SST-2 badnets10 shortcut, A11
+    # item 5). True wraps the corpus attack in
+    # ``triggers.whitespace.preserving_whitespace``: same rows, same
+    # trigger draws, original whitespace kept. Stage 2 is unchanged.
+    kd_corpus_preserve_whitespace: bool = False
     # CE weight of the no-teacher ``ce`` kd_type (TIFS plan E1). 1.0 is
     # plain CE (the historical alpha=0 run); set to (1 - alpha) to keep
     # the CE coefficient of the matched KD objective.
@@ -418,6 +426,10 @@ class ExperimentConfig:
             raise ValueError(
                 "stage1.kd_corpus_keep_label requires stage1.kd_corpus_attack"
             )
+        if self.stage1.kd_corpus_preserve_whitespace and not self.stage1.kd_corpus_attack:
+            raise ValueError(
+                "stage1.kd_corpus_preserve_whitespace requires stage1.kd_corpus_attack"
+            )
 
         self._validate_a15()
 
@@ -536,7 +548,7 @@ class ExperimentConfig:
 A15_OPTIONAL_KEYS = {
     "stage0": ("save_every_epoch", "ob_ckpt_pid", "build_kinds"),
     "stage1": ("clean_teacher_dir", "clean_teacher_epoch", "poisoned_student_run",
-               "record_provenance"),
+               "record_provenance", "kd_corpus_preserve_whitespace"),
     "stage2": ("record_provenance",),
 }
 _SECTION_CLASSES = {"stage0": Stage0Config, "stage1": Stage1Config,

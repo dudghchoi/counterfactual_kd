@@ -90,6 +90,12 @@ class Stage1KnowledgeDistillation(Stage):
             corpus_attack_rate = config.stage0.poison_rate
         corpus_attack_overrides = config.attack_overrides.get(corpus_attack, {}) \
             if corpus_attack else None
+        if corpus_attack == "atba":
+            # The ATBA trigger is per (teacher family, dataset), as for the
+            # attack object above; without this the corpus got the
+            # bert/sst2 phrase (ATBAAttack defaults).
+            corpus_attack_overrides = {**corpus_attack_overrides,
+                                       "model_family": family, "dataset": dataset}
 
         student_dir = os.path.join(
             students_root,
@@ -143,6 +149,8 @@ class Stage1KnowledgeDistillation(Stage):
                 corpus_attack=corpus_attack,
                 corpus_attack_rate=corpus_attack_rate,
                 corpus_attack_overrides=corpus_attack_overrides,
+                corpus_preserve_whitespace=bool(
+                    getattr(config.stage1, "kd_corpus_preserve_whitespace", False)),
             )
             if provenance:
                 distill(job, config.stage1, save_path, skip_existing=skip_existing,

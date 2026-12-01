@@ -51,6 +51,8 @@ class DistillJob:
     corpus_attack: str | None = None
     corpus_attack_rate: float | None = None
     corpus_attack_overrides: dict | None = None
+    # Stage1Config.kd_corpus_preserve_whitespace.
+    corpus_preserve_whitespace: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,6 +93,8 @@ def _write_kd_meta(
         "corpus_attack": job.corpus_attack,
         "corpus_attack_rate": job.corpus_attack_rate,
         "corpus_keep_label": job.corpus_keep_label,
+        **({"corpus_preserve_whitespace": True}
+           if job.corpus_preserve_whitespace else {}),
         "corpus_n_triggered": n_poisoned,
         "seed": job.seed,
         "student_seed": job.seed,
@@ -127,6 +131,7 @@ def contaminate_corpus(
     corpus_seed: int,
     keep_label: bool = False,
     overrides: dict | None = None,
+    preserve_whitespace: bool = False,
 ) -> tuple[list[dict], int]:
     """Insert ``attack_name``'s trigger into a ``rate`` fraction of the corpus.
 
@@ -146,6 +151,9 @@ def contaminate_corpus(
     kwargs = dict(overrides or {})
     kwargs["poison_rate"] = rate
     attack = build_attack(attack_name, target_label=target_label, **kwargs)
+    if preserve_whitespace:
+        from counterfactual_kd.triggers.whitespace import preserving_whitespace
+        attack = preserving_whitespace(attack)
     # CRITICAL: seed the global random module *before* poison_train,
     # not after. Without this, the second distill() call in the
     # poisoned/clean teacher loop sees a different RNG state than
@@ -251,6 +259,7 @@ def distill(
             corpus_seed=corpus_seed,
             keep_label=job.corpus_keep_label,
             overrides=job.corpus_attack_overrides,
+            preserve_whitespace=job.corpus_preserve_whitespace,
         )
         kind = "trigger-exposed (labels kept)" if job.corpus_keep_label else "poisoned"
         print(f"[KD-adapter] corpus {kind}: {job.corpus_attack} "
